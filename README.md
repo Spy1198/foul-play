@@ -1,3 +1,28 @@
+## My additions
+
+This is a fork of [Foul Play](https://github.com/pmariglia/foul-play) by pmariglia.
+The battle bot, its search and everything below this section are pmariglia's work,
+used under the GPL-3.0 licence in `LICENSE`.
+
+What I added (work in progress):
+
+- **Self-play harness** (`selfplay.py`): starts a local Pokémon Showdown server and
+  runs two Foul Play bots against each other for a set number of games.
+  It only uses a local server, never the public ladder.
+- **MCTS policy/value logging** (`fp/search/main.py`): with `FP_LOG_DATA=1`, every
+  decision writes one JSON line to `selfplay_data/`. Each line holds the sampled
+  game states, the visit-count policy over moves, the chosen move and each state's
+  search score. These are training targets for a policy/value net.
+
+```bash
+FP_LOG_DATA=1 python selfplay.py --server-dir ../pokemon-showdown --games 10
+```
+
+**Next step:** train a policy/value net on this data and measure its win rate
+against baseline Foul Play.
+
+---
+
 # Foul Play ![umbreon](https://play.pokemonshowdown.com/sprites/xyani/umbreon.gif)
 A Pokémon battle-bot that can play battles on [Pokemon Showdown](https://pokemonshowdown.com/).
 

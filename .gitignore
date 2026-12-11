@@ -14,3 +14,9 @@ fp/data/smogon_stats_cache
 fp/data/pkmn_sets_cache
 fp/data/local_data
 run_forever.sh
+
+# self-play harness outputs
+selfplay_logs/
+selfplay_data/
+old_data/
+*.bak

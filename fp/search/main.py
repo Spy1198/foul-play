@@ -1,7 +1,12 @@
+import json
 import logging
+import os
 import random
+import re
+import time
 from concurrent.futures import ProcessPoolExecutor
 from copy import deepcopy
+from pathlib import Path
 
 from fp.battle.state import Battle
 from fp.config import FoulPlayConfig
@@ -11,6 +16,63 @@ from poke_engine import State as PokeEngineState, monte_carlo_tree_search, MctsR
 from fp.search.poke_engine_helpers import battle_to_poke_engine_state
 
 logger = logging.getLogger(__name__)
+
+# ---- self-play data logging (off unless FP_LOG_DATA is set) ----
+DATA_DIR = Path(os.environ.get("FP_DATA_DIR", "selfplay_data"))
+
+
+def _full_policy(mcts_results) -> dict:
+    """Same aggregation as select_move_from_mcts_results, but returned
+    normalised so it can be logged as a training target."""
+    policy = {}
+    for mcts_result, sample_chance, _ in mcts_results:
+        for opt in mcts_result.side_one:
+            policy[opt.move_choice] = policy.get(opt.move_choice, 0) + (
+                sample_chance * (opt.visits / mcts_result.total_visits)
+            )
+    total = sum(policy.values()) or 1.0
+    return {m: round(v / total, 5) for m, v in policy.items()}
+
+
+def _log_turn(battle, states, mcts_results, choice):
+    if not os.environ.get("FP_LOG_DATA"):
+        return
+    if battle.team_preview:  # no real position to learn from yet
+        return
+    try:
+        player = (
+            getattr(FoulPlayConfig, "username", None)
+            or getattr(FoulPlayConfig, "ps_username", None)
+            or str(os.getpid())
+        )
+        tag = getattr(battle, "battle_tag", None) or "unknown"
+        worlds = []
+        for (state, chance), (res, _, _) in zip(states, mcts_results):
+            best = max(res.side_one, key=lambda x: x.visits)
+            worlds.append(
+                {
+                    "state": state,
+                    "chance": chance,
+                    "visits": res.total_visits,
+                    "best_move": best.move_choice,
+                    "avg_score": best.total_score / best.visits,
+                }
+            )
+        record = {
+            "t": time.time(),
+            "player": player,
+            "battle_tag": tag,
+            "turn": getattr(battle, "turn", None),
+            "choice": choice,
+            "policy": _full_policy(mcts_results),
+            "worlds": worlds,
+        }
+        DATA_DIR.mkdir(parents=True, exist_ok=True)
+        name = re.sub(r"[^A-Za-z0-9_.-]", "_", f"{tag}__{player}") + ".jsonl"
+        with open(DATA_DIR / name, "a") as f:
+            f.write(json.dumps(record) + "\n")
+    except Exception:
+        logger.exception("data logging failed (ignored)")
 
 
 def select_move_from_mcts_results(mcts_results: list[(MctsResult, float, int)]) -> str:
@@ -68,10 +130,12 @@ def find_best_move(battle: Battle) -> str:
     logger.info(
         "Sampling {} battles at {}ms each".format(num_battles, search_time_per_battle)
     )
+    states = []
     with ProcessPoolExecutor(max_workers=FoulPlayConfig.parallelism) as executor:
         futures = []
         for index, (b, chance) in enumerate(battles):
             state = battle_to_poke_engine_state(b).to_string()
+            states.append((state, chance))
             logger.debug("Calling with {} state: {}".format(index, state))
             fut = executor.submit(
                 get_result_from_mcts,
@@ -90,4 +154,5 @@ def find_best_move(battle: Battle) -> str:
 
     choice = select_move_from_mcts_results(mcts_results)
     logger.info("Choice: {}".format(choice))
+    _log_turn(battle, states, mcts_results, choice)
     return choice
